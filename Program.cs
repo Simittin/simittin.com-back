@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
 using Simittin.Api;
 
@@ -18,7 +19,10 @@ if (sifre is not { Length: >= 12 })
 var veri = Path.GetFullPath(builder.Configuration["Veri"] ?? "veri", builder.Environment.ContentRootPath);
 var dosyalar = Directory.CreateDirectory(Path.Combine(veri, "dosya")).FullName;
 
-builder.Services.AddSingleton(new IcerikDeposu(Path.Combine(veri, "site.db")));
+var vt = Path.Combine(veri, "site.db");
+
+builder.Services.AddSingleton(new IcerikDeposu(vt));
+builder.Services.AddSingleton(new ZiyaretSayaci(vt));
 // Eksik veya null alan 400 döner
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
@@ -45,6 +49,8 @@ builder.Services.AddRateLimiter(o =>
 
 var app = builder.Build();
 
+// Aynı makinedeki ters vekilin (nginx, Caddy) bildirdiği ziyaretçi adresi; başka yerden gelirse yok sayılır
+app.UseForwardedHeaders(new() { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto });
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
@@ -73,6 +79,8 @@ app.MapPost("/api/cikis", async (HttpContext http) =>
 
 var admin = app.MapGroup("/api").RequireAuthorization();
 
+admin.MapGet("/ziyaret", (ZiyaretSayaci sayac) => sayac.Son30());
+
 admin.MapGet("/oturum", () => Results.NoContent());
 
 admin.MapPut("/icerik", (Icerik icerik, IcerikDeposu depo) =>
@@ -84,6 +92,30 @@ admin.MapPut("/icerik", (Icerik icerik, IcerikDeposu depo) =>
 
 admin.MapPost("/foto", (IFormFile dosya) => Yukle(dosya, "Fotoğraf JPG, PNG veya WebP olmalı.", ".jpg", ".png", ".webp")).DisableAntiforgery();
 admin.MapPost("/cv", (IFormFile dosya) => Yukle(dosya, "CV PDF olmalı.", ".pdf")).DisableAntiforgery();
+
+// Yayında ön yüzü de bu uygulama sunar. Geliştirirken Site boştur, ön yüz kendi sunucusunda çalışır.
+if (builder.Configuration["Site"] is { Length: > 0 } siteYolu)
+{
+    var site = Path.GetFullPath(siteYolu, builder.Environment.ContentRootPath);
+    var index = Path.Combine(site, "index.html");
+    var adres = (builder.Configuration["SiteAdresi"] ?? "https://simittin.com").TrimEnd('/');
+
+    app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(site) });
+
+    app.MapGet("/", async (HttpContext http, IcerikDeposu depo, ZiyaretSayaci sayac) =>
+    {
+        // Admin'in kendi ziyaretleri sayılmaz
+        if (http.User.Identity?.IsAuthenticated != true) sayac.Say(http.Request);
+        http.Response.Headers.CacheControl = "no-cache";
+        return Results.Content(Sayfa.Doldur(await File.ReadAllTextAsync(index), depo.Oku(), adres), "text/html; charset=utf-8");
+    });
+    app.MapGet("/admin", (HttpContext http) =>
+    {
+        http.Response.Headers["X-Robots-Tag"] = "noindex";
+        http.Response.Headers.CacheControl = "no-cache";
+        return Results.File(index, "text/html; charset=utf-8");
+    });
+}
 
 app.Run();
 

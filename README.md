@@ -11,7 +11,16 @@ dotnet user-secrets set "Admin:Sifre" "senin-sifren"
 dotnet run   # http://localhost:5234
 ```
 
-Sunucuda şifre `Admin__Sifre`, veri klasörü `Veri` ortam değişkeniyle verilir. Veritabanı ve yüklenen dosyalar `veri/` klasöründedir; yedeklenecek tek yer orasıdır.
+Sunucudaki ayarlar ortam değişkeniyle verilir:
+
+| Değişken | İş |
+| --- | --- |
+| `Admin__Sifre` | Admin şifresi |
+| `Veri` | Veri klasörü, varsayılan `veri` |
+| `Site` | Ön yüzün derlenmiş klasörü. Doluysa site de buradan sunulur, içerik ve paylaşım etiketleri sayfaya gömülür |
+| `SiteAdresi` | Paylaşım etiketlerindeki adres, varsayılan `https://simittin.com` |
+
+Veritabanı ve yüklenen dosyalar `veri/` klasöründedir; yedeklenecek tek yer orasıdır.
 
 ## Uçlar
 
@@ -24,4 +33,5 @@ Sunucuda şifre `Admin__Sifre`, veri klasörü `Veri` ortam değişkeniyle veril
 | `GET /api/dosya/{ad}` | hayır | Yüklenen fotoğraf veya CV |
 | `POST /api/giris` | hayır | `{ sifre }`; dakikada 5 deneme |
 | `POST /api/cikis` | hayır | Oturumu kapatır |
+| `GET /api/ziyaret` | evet | Ziyaret olan son 30 günün sayıları. Çerez kullanılmaz, IP saklanmaz |
 | `GET /api/oturum` | evet | Oturum açıksa 204, değilse 401 |
