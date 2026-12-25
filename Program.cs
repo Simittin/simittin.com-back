@@ -1,9 +1,12 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
 using Simittin.Api;
@@ -11,6 +14,13 @@ using Simittin.Api;
 const long DosyaSiniri = 5 * 1024 * 1024;
 
 var builder = WebApplication.CreateBuilder(args);
+var gelistirme = builder.Environment.IsDevelopment();
+
+builder.WebHost.ConfigureKestrel(o =>
+{
+    o.AddServerHeader = false;
+    o.Limits.MaxRequestBodySize = DosyaSiniri + 1024 * 1024;
+});
 
 var sifre = builder.Configuration["Admin:Sifre"];
 if (sifre is not { Length: >= 12 })
@@ -20,9 +30,15 @@ var veri = Path.GetFullPath(builder.Configuration["Veri"] ?? "veri", builder.Env
 var dosyalar = Directory.CreateDirectory(Path.Combine(veri, "dosya")).FullName;
 
 var vt = Path.Combine(veri, "site.db");
+// Şifre değişince eski oturumların hepsi geçersiz olur
+var sifreSurumu = Convert.ToHexString(Ozet(sifre))[..16];
 
 builder.Services.AddSingleton(new IcerikDeposu(vt));
 builder.Services.AddSingleton(new ZiyaretSayaci(vt));
+// Oturum anahtarları veriyle birlikte durur; yeniden başlatınca oturum kapanmaz
+builder.Services.AddDataProtection()
+    .SetApplicationName("simittin")
+    .PersistKeysToFileSystem(Directory.CreateDirectory(Path.Combine(veri, "anahtar")));
 // Eksik veya null alan 400 döner
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
@@ -31,19 +47,28 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 });
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
 {
-    o.Cookie.Name = "admin";
+    o.Cookie.Name = gelistirme ? "admin" : "__Host-admin";
+    o.Cookie.SecurePolicy = gelistirme ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
     // Başka siteden gelen istekte çerez gitmez; CSRF koruması budur
     o.Cookie.SameSite = SameSiteMode.Strict;
     o.ExpireTimeSpan = TimeSpan.FromDays(7);
     // Giriş sayfasına yönlendirmek yerine 401
     o.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
+    o.Events.OnValidatePrincipal = c =>
+    {
+        if (c.Principal?.FindFirstValue("surum") != sifreSurumu) c.RejectPrincipal();
+        return Task.CompletedTask;
+    };
 });
 builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
+    // Bir sayfa açılışı yaklaşık 10 istek
+    o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(c => RateLimitPartition.GetFixedWindowLimiter(
+        Ziyaretci(c), _ => new() { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) }));
     o.AddPolicy("giris", c => RateLimitPartition.GetFixedWindowLimiter(
-        c.Connection.RemoteIpAddress?.ToString() ?? "",
+        Ziyaretci(c),
         _ => new() { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
 });
 
@@ -51,22 +76,35 @@ var app = builder.Build();
 
 // Aynı makinedeki ters vekilin (nginx, Caddy) bildirdiği ziyaretçi adresi; başka yerden gelirse yok sayılır
 app.UseForwardedHeaders(new() { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto });
+if (!gelistirme) app.UseHsts();
+app.Use((http, sonraki) =>
+{
+    var b = http.Response.Headers;
+    b.XContentTypeOptions = "nosniff";
+    b.XFrameOptions = "DENY";
+    b["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    b["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    return sonraki(http);
+});
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseRateLimiter();
 app.UseStaticFiles(new StaticFileOptions
 {
     FileProvider = new PhysicalFileProvider(dosyalar),
     RequestPath = "/api/dosya",
-    OnPrepareResponse = c => c.Context.Response.Headers.XContentTypeOptions = "nosniff",
 });
 
 app.MapGet("/api/icerik", (IcerikDeposu depo) => depo.Oku());
 
 app.MapPost("/api/giris", async (GirisIstegi istek, HttpContext http) =>
 {
-    if (!CryptographicOperations.FixedTimeEquals(Ozet(istek.Sifre), Ozet(sifre))) return Results.Unauthorized();
-    var kimlik = new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin")], CookieAuthenticationDefaults.AuthenticationScheme);
+    if (!CryptographicOperations.FixedTimeEquals(Ozet(istek.Sifre), Ozet(sifre)))
+    {
+        app.Logger.LogWarning("Başarısız admin girişi: {Ip}", http.Connection.RemoteIpAddress);
+        return Results.Unauthorized();
+    }
+    var kimlik = new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin"), new Claim("surum", sifreSurumu)], CookieAuthenticationDefaults.AuthenticationScheme);
     await http.SignInAsync(new ClaimsPrincipal(kimlik), new AuthenticationProperties { IsPersistent = true });
     return Results.NoContent();
 }).RequireRateLimiting("giris");
@@ -106,14 +144,12 @@ if (builder.Configuration["Site"] is { Length: > 0 } siteYolu)
     {
         // Admin'in kendi ziyaretleri sayılmaz
         if (http.User.Identity?.IsAuthenticated != true) sayac.Say(http.Request);
-        http.Response.Headers.CacheControl = "no-cache";
-        return Results.Content(Sayfa.Doldur(await File.ReadAllTextAsync(index), depo.Oku(), adres), "text/html; charset=utf-8");
+        return Html(http, Sayfa.Doldur(await File.ReadAllTextAsync(index), depo.Oku(), adres));
     });
-    app.MapGet("/admin", (HttpContext http) =>
+    app.MapGet("/admin", async (HttpContext http) =>
     {
         http.Response.Headers["X-Robots-Tag"] = "noindex";
-        http.Response.Headers.CacheControl = "no-cache";
-        return Results.File(index, "text/html; charset=utf-8");
+        return Html(http, await File.ReadAllTextAsync(index));
     });
 }
 
@@ -129,6 +165,24 @@ async Task<IResult> Yukle(IFormFile dosya, string turHatasi, params string[] tur
     var ad = Guid.NewGuid().ToString("N") + uzanti;
     await File.WriteAllBytesAsync(Path.Combine(dosyalar, ad), bayt);
     return Results.Ok(new { adres = $"/api/dosya/{ad}" });
+}
+
+static IResult Html(HttpContext http, string html)
+{
+    // Tarayıcı satır sonlarını \n yaptıktan sonra özet alır
+    html = html.ReplaceLineEndings("\n");
+    http.Response.Headers.CacheControl = "no-cache";
+    http.Response.Headers.ContentSecurityPolicy = Sayfa.GuvenlikIlkesi(html);
+    return Results.Content(html, "text/html; charset=utf-8");
+}
+
+// IPv6'da tek kişi milyarlarca adres kullanabilir; sınır /64 bloğuna uygulanır
+static string Ziyaretci(HttpContext http)
+{
+    var ip = http.Connection.RemoteIpAddress;
+    if (ip is null) return "";
+    if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+    return ip.AddressFamily == AddressFamily.InterNetworkV6 ? new IPAddress([.. ip.GetAddressBytes()[..8], .. new byte[8]]).ToString() : ip.ToString();
 }
 
 static byte[] Ozet(string s) => SHA256.HashData(Encoding.UTF8.GetBytes(s));

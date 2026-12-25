@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -40,6 +41,15 @@ public static partial class Sayfa
         return Meta().Replace(html, _ => meta).Replace(Kok, $"<app-root>{Metin(i, ad, tanitim)}</app-root>");
     }
 
+    /// <summary>Yalnızca kendi dosyalarımız ve index.html içindeki betik çalışır; dışarıdan sızan kod çalışmaz.</summary>
+    public static string GuvenlikIlkesi(string html)
+    {
+        var ozetler = SatirIciBetik().Matches(html)
+            .Select(m => $"'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(m.Groups[1].Value)))}'");
+        return $"default-src 'self'; script-src 'self' {string.Join(' ', ozetler)}; style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+    }
+
     static string Metin(Icerik i, string ad, string tanitim)
     {
         var s = new StringBuilder($"<div class=\"on-metin\"><h1>{ad}</h1><p>{tanitim}</p><h2>Ben kimim</h2>");
@@ -57,4 +67,7 @@ public static partial class Sayfa
 
     [GeneratedRegex("<!--meta-->.*?<!--/meta-->", RegexOptions.Singleline)]
     private static partial Regex Meta();
+
+    [GeneratedRegex("<script>(.*?)</script>", RegexOptions.Singleline)]
+    private static partial Regex SatirIciBetik();
 }

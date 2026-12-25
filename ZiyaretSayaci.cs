@@ -45,7 +45,8 @@ public partial class ZiyaretSayaci
                 _gorulenler.Clear();
             }
             var kisi = $"{istek.HttpContext.Connection.RemoteIpAddress}|{tarayici}";
-            var yeni = _gorulenler.Add(Convert.ToHexString(HMACSHA256.HashData(_tuz, Encoding.UTF8.GetBytes(kisi))));
+            // Sınır, sahte tarayıcı adlarıyla belleğin doldurulmasını önler
+            var yeni = _gorulenler.Count < 100_000 && _gorulenler.Add(Convert.ToHexString(HMACSHA256.HashData(_tuz, Encoding.UTF8.GetBytes(kisi))));
 
             using var b = Ac();
             using var k = b.CreateCommand();
