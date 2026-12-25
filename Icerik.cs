@@ -1,6 +1,6 @@
 namespace Simittin.Api;
 
-// Ön yüzdeki src/app/portfolyo/icerik.ts ile aynı yapı
+// Ön yüzdeki src/app/icerik.ts ile aynı yapı
 public record Icerik(
     string Ad,
     string Soyad,
@@ -12,7 +12,8 @@ public record Icerik(
     string Foto,
     Is[] Isler,
     string Eposta,
-    Hesap[] Sosyal)
+    Hesap[] Sosyal,
+    string Cv = "")
 {
     /// <summary>İlk sorunun açıklaması; içerik geçerliyse null.</summary>
     public string? Hata()

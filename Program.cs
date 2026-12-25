@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.FileProviders;
 using Simittin.Api;
 
-const long FotoSiniri = 5 * 1024 * 1024;
+const long DosyaSiniri = 5 * 1024 * 1024;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -16,7 +16,7 @@ if (sifre is not { Length: >= 12 })
     throw new InvalidOperationException("Admin:Sifre ayarlanmalı ve en az 12 karakter olmalı. Nasıl yapılacağı README.md içinde.");
 
 var veri = Path.GetFullPath(builder.Configuration["Veri"] ?? "veri", builder.Environment.ContentRootPath);
-var fotolar = Directory.CreateDirectory(Path.Combine(veri, "foto")).FullName;
+var dosyalar = Directory.CreateDirectory(Path.Combine(veri, "dosya")).FullName;
 
 builder.Services.AddSingleton(new IcerikDeposu(Path.Combine(veri, "site.db")));
 // Eksik veya null alan 400 döner
@@ -50,8 +50,8 @@ app.UseAuthorization();
 app.UseRateLimiter();
 app.UseStaticFiles(new StaticFileOptions
 {
-    FileProvider = new PhysicalFileProvider(fotolar),
-    RequestPath = "/api/foto",
+    FileProvider = new PhysicalFileProvider(dosyalar),
+    RequestPath = "/api/dosya",
     OnPrepareResponse = c => c.Context.Response.Headers.XContentTypeOptions = "nosniff",
 });
 
@@ -82,19 +82,22 @@ admin.MapPut("/icerik", (Icerik icerik, IcerikDeposu depo) =>
     return Results.NoContent();
 });
 
-admin.MapPost("/foto", async (IFormFile dosya) =>
+admin.MapPost("/foto", (IFormFile dosya) => Yukle(dosya, "Fotoğraf JPG, PNG veya WebP olmalı.", ".jpg", ".png", ".webp")).DisableAntiforgery();
+admin.MapPost("/cv", (IFormFile dosya) => Yukle(dosya, "CV PDF olmalı.", ".pdf")).DisableAntiforgery();
+
+app.Run();
+
+async Task<IResult> Yukle(IFormFile dosya, string turHatasi, params string[] turler)
 {
-    if (dosya.Length > FotoSiniri) return Results.Problem("Fotoğraf en fazla 5 MB olabilir.", statusCode: 400);
+    if (dosya.Length > DosyaSiniri) return Results.Problem("Dosya en fazla 5 MB olabilir.", statusCode: 400);
     using var bellek = new MemoryStream();
     await dosya.CopyToAsync(bellek);
     var bayt = bellek.ToArray();
-    if (Uzanti(bayt) is not { } uzanti) return Results.Problem("Fotoğraf JPG, PNG veya WebP olmalı.", statusCode: 400);
+    if (Uzanti(bayt) is not { } uzanti || !turler.Contains(uzanti)) return Results.Problem(turHatasi, statusCode: 400);
     var ad = Guid.NewGuid().ToString("N") + uzanti;
-    await File.WriteAllBytesAsync(Path.Combine(fotolar, ad), bayt);
-    return Results.Ok(new { adres = $"/api/foto/{ad}" });
-}).DisableAntiforgery();
-
-app.Run();
+    await File.WriteAllBytesAsync(Path.Combine(dosyalar, ad), bayt);
+    return Results.Ok(new { adres = $"/api/dosya/{ad}" });
+}
 
 static byte[] Ozet(string s) => SHA256.HashData(Encoding.UTF8.GetBytes(s));
 
@@ -103,6 +106,7 @@ static string? Uzanti(ReadOnlySpan<byte> b) =>
     b.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ? ".jpg"
     : b.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ? ".png"
     : b.Length > 12 && b.StartsWith("RIFF"u8) && b[8..12].SequenceEqual("WEBP"u8) ? ".webp"
+    : b.StartsWith("%PDF-"u8) ? ".pdf"
     : null;
 
 record GirisIstegi(string Sifre);

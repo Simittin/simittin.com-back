@@ -481,5 +481,5 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 
-# Veritabanı ve yüklenen fotoğraflar
+# Veritabanı ve yüklenen dosyalar
 /veri/
