@@ -1,0 +1,108 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.Extensions.FileProviders;
+using Simittin.Api;
+
+const long FotoSiniri = 5 * 1024 * 1024;
+
+var builder = WebApplication.CreateBuilder(args);
+
+var sifre = builder.Configuration["Admin:Sifre"];
+if (sifre is not { Length: >= 12 })
+    throw new InvalidOperationException("Admin:Sifre ayarlanmalı ve en az 12 karakter olmalı. Nasıl yapılacağı README.md içinde.");
+
+var veri = Path.GetFullPath(builder.Configuration["Veri"] ?? "veri", builder.Environment.ContentRootPath);
+var fotolar = Directory.CreateDirectory(Path.Combine(veri, "foto")).FullName;
+
+builder.Services.AddSingleton(new IcerikDeposu(Path.Combine(veri, "site.db")));
+// Eksik veya null alan 400 döner
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    o.SerializerOptions.RespectNullableAnnotations = true;
+    o.SerializerOptions.RespectRequiredConstructorParameters = true;
+});
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
+{
+    o.Cookie.Name = "admin";
+    // Başka siteden gelen istekte çerez gitmez; CSRF koruması budur
+    o.Cookie.SameSite = SameSiteMode.Strict;
+    o.ExpireTimeSpan = TimeSpan.FromDays(7);
+    // Giriş sayfasına yönlendirmek yerine 401
+    o.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
+});
+builder.Services.AddAuthorization();
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = 429;
+    o.AddPolicy("giris", c => RateLimitPartition.GetFixedWindowLimiter(
+        c.Connection.RemoteIpAddress?.ToString() ?? "",
+        _ => new() { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
+});
+
+var app = builder.Build();
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider(fotolar),
+    RequestPath = "/api/foto",
+    OnPrepareResponse = c => c.Context.Response.Headers.XContentTypeOptions = "nosniff",
+});
+
+app.MapGet("/api/icerik", (IcerikDeposu depo) => depo.Oku());
+
+app.MapPost("/api/giris", async (GirisIstegi istek, HttpContext http) =>
+{
+    if (!CryptographicOperations.FixedTimeEquals(Ozet(istek.Sifre), Ozet(sifre))) return Results.Unauthorized();
+    var kimlik = new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin")], CookieAuthenticationDefaults.AuthenticationScheme);
+    await http.SignInAsync(new ClaimsPrincipal(kimlik), new AuthenticationProperties { IsPersistent = true });
+    return Results.NoContent();
+}).RequireRateLimiting("giris");
+
+app.MapPost("/api/cikis", async (HttpContext http) =>
+{
+    await http.SignOutAsync();
+    return Results.NoContent();
+});
+
+var admin = app.MapGroup("/api").RequireAuthorization();
+
+admin.MapGet("/oturum", () => Results.NoContent());
+
+admin.MapPut("/icerik", (Icerik icerik, IcerikDeposu depo) =>
+{
+    if (icerik.Hata() is { } hata) return Results.Problem(hata, statusCode: 400);
+    depo.Yaz(icerik);
+    return Results.NoContent();
+});
+
+admin.MapPost("/foto", async (IFormFile dosya) =>
+{
+    if (dosya.Length > FotoSiniri) return Results.Problem("Fotoğraf en fazla 5 MB olabilir.", statusCode: 400);
+    using var bellek = new MemoryStream();
+    await dosya.CopyToAsync(bellek);
+    var bayt = bellek.ToArray();
+    if (Uzanti(bayt) is not { } uzanti) return Results.Problem("Fotoğraf JPG, PNG veya WebP olmalı.", statusCode: 400);
+    var ad = Guid.NewGuid().ToString("N") + uzanti;
+    await File.WriteAllBytesAsync(Path.Combine(fotolar, ad), bayt);
+    return Results.Ok(new { adres = $"/api/foto/{ad}" });
+}).DisableAntiforgery();
+
+app.Run();
+
+static byte[] Ozet(string s) => SHA256.HashData(Encoding.UTF8.GetBytes(s));
+
+// Türü dosya adından değil içeriğin ilk baytlarından anla
+static string? Uzanti(ReadOnlySpan<byte> b) =>
+    b.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ? ".jpg"
+    : b.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ? ".png"
+    : b.Length > 12 && b.StartsWith("RIFF"u8) && b[8..12].SequenceEqual("WEBP"u8) ? ".webp"
+    : null;
+
+record GirisIstegi(string Sifre);
