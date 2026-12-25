@@ -53,10 +53,19 @@ public record Icerik(
             new("Dördüncü proje", "Kısa film", "Yıl", "#"),
         ],
         "sen@ornek.com",
-        [new("LinkedIn", "#"), new("GitHub", "#"), new("Instagram", "#")]);
+        [
+            new("LinkedIn", "#"),
+            new("GitHub", "#"),
+            new("Instagram", "#"),
+            new("Steam", "#"),
+            new("Twitter", "#"),
+            new("YouTube", "#"),
+            new("League of Legends", "#", "Nick#TR1"),
+        ]);
 }
 
 public record IfadeParcasi(string Metin, bool Boyali = false);
 public record Bilgi(string Baslik, string Deger);
 public record Is(string Ad, string Tur, string Yil, string Adres);
-public record Hesap(string Ad, string Adres);
+// Nick doluysa bağlantı yerine kopyalanabilen nick gösterilir
+public record Hesap(string Ad, string Adres, string? Nick = null);
