@@ -142,7 +142,16 @@ if (builder.Configuration["Site"] is { Length: > 0 } siteYolu)
     var index = Path.Combine(site, "index.html");
     var adres = (builder.Configuration["SiteAdresi"] ?? "https://simittin.com").TrimEnd('/');
 
-    app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(site) });
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(site),
+        // Kod dosyalarının adı içeriğiyle, yazı tiplerininki sürümüyle değişir; tarayıcı bir yıl yeniden sormaz
+        OnPrepareResponse = c =>
+        {
+            if (c.File.Name.EndsWith(".woff2") || c.File.Name.EndsWith(".js") || c.File.Name.EndsWith(".css"))
+                c.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        },
+    });
 
     app.MapGet("/", async (HttpContext http, IcerikDeposu depo, ZiyaretSayaci sayac) =>
     {
