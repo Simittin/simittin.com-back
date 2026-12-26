@@ -23,7 +23,7 @@ public static partial class Sayfa
         var tanitim = HtmlEncode(i.Tanitim);
         // Varsayılan JSON kodlaması < > & karakterlerini kaçırır, etiket kapanamaz
         var meta = $"""
-            <title>{ad}</title>
+            <title>simittin</title>
               <meta name="description" content="{tanitim}">
               <link rel="canonical" href="{adres}/">
               <meta property="og:type" content="website">
