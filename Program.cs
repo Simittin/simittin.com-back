@@ -21,6 +21,8 @@ builder.WebHost.ConfigureKestrel(o =>
     o.AddServerHeader = false;
     o.Limits.MaxRequestBodySize = DosyaSiniri + 1024 * 1024;
 });
+// Windows hosting'de uygulama Kestrel yerine IIS içinde çalışır
+builder.Services.Configure<IISServerOptions>(o => o.MaxRequestBodySize = DosyaSiniri + 1024 * 1024);
 
 var sifre = builder.Configuration["Admin:Sifre"];
 if (sifre is not { Length: >= 12 })
@@ -74,8 +76,10 @@ builder.Services.AddRateLimiter(o =>
 
 var app = builder.Build();
 
-// Aynı makinedeki ters vekilin (nginx, Caddy) bildirdiği ziyaretçi adresi; başka yerden gelirse yok sayılır
-app.UseForwardedHeaders(new() { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto });
+// Cloudflare'in veya aynı makinedeki ters vekilin bildirdiği ziyaretçi adresi; başka yerden gelirse yok sayılır
+var vekil = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
+foreach (var ag in Cloudflare.Aglar) vekil.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(ag));
+app.UseForwardedHeaders(vekil);
 if (!gelistirme) app.UseHsts();
 app.Use((http, sonraki) =>
 {

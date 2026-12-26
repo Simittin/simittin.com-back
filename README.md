@@ -22,6 +22,8 @@ Sunucudaki ayarlar ortam değişkeniyle verilir:
 
 Veritabanı ve yüklenen dosyalar `veri/` klasöründedir; yedeklenecek tek yer orasıdır.
 
+Windows hosting'de (IIS) bu ayarlar `web.config` içindedir: derlenmiş ön yüz `site/`, veriler `App_Data/` klasöründe durur. Şifre yalnızca sunucudaki `web.config`'e yazılır; güncellerken o dosyanın ve `App_Data`'nın üzerine yazma.
+
 ## Uçlar
 
 | Uç | Giriş ister | İş |
