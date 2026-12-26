@@ -13,7 +13,8 @@ public record Ziyaret(string Gun, long Goruntulenme, long Tekil);
 /// </summary>
 public partial class ZiyaretSayaci
 {
-    static readonly TimeZoneInfo Istanbul = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+    // Türkiye yıl boyu UTC+3; saat dilimi adı eski Windows sunucularda bulunmaz
+    static readonly TimeSpan Turkiye = TimeSpan.FromHours(3);
 
     readonly string _baglanti;
     readonly Lock _kilit = new();
@@ -37,7 +38,7 @@ public partial class ZiyaretSayaci
 
         lock (_kilit)
         {
-            var gun = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, Istanbul).ToString("yyyy-MM-dd");
+            var gun = DateTimeOffset.UtcNow.ToOffset(Turkiye).ToString("yyyy-MM-dd");
             if (gun != _gun)
             {
                 _gun = gun;
