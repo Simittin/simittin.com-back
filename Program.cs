@@ -142,6 +142,15 @@ if (builder.Configuration["Site"] is { Length: > 0 } siteYolu)
     var index = Path.Combine(site, "index.html");
     var adres = (builder.Configuration["SiteAdresi"] ?? "https://simittin.com").TrimEnd('/');
 
+    var yok = Path.Combine(site, "404.html");
+
+    // Bilinmeyen adresler. API kendi boş yanıtını verir.
+    app.UseStatusCodePages(async c =>
+    {
+        var http = c.HttpContext;
+        if (http.Response.StatusCode == 404 && HttpMethods.IsGet(http.Request.Method) && !http.Request.Path.StartsWithSegments("/api"))
+            await Html(http, await File.ReadAllTextAsync(yok)).ExecuteAsync(http);
+    });
     app.UseStaticFiles(new StaticFileOptions
     {
         FileProvider = new PhysicalFileProvider(site),
