@@ -24,6 +24,8 @@ Veritabanı ve yüklenen dosyalar `veri/` klasöründedir; yedeklenecek tek yer 
 
 Windows hosting'de (IIS) bu ayarlar `web.config` içindedir: derlenmiş ön yüz `site/`, veriler `App_Data/` klasöründe durur. Şifre yalnızca sunucudaki `web.config`'e yazılır; güncellerken o dosyanın ve `App_Data`'nın üzerine yazma.
 
+`main` dalına her push'ta GitHub Actions derler ve sonucu `yayin` dalına koyar (`.github/workflows/yayinla.yml`); Plesk o dalı sunucuya çeker. `web.config` bu dala girmez, değişirse sunucudakini elle güncelle.
+
 ## Uçlar
 
 | Uç | Giriş ister | İş |
